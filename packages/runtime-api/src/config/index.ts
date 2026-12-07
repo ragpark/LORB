@@ -10,6 +10,7 @@
  * ceremony, but every default that would be unsafe in production is refused there explicitly.
  */
 import { readFileSync } from "node:fs";
+import { parseEncryptionKeys } from "../services/secret-box.js";
 
 export type Environment = "production" | "staging" | "development" | "test";
 
@@ -72,6 +73,36 @@ export interface RateLimitConfig {
   adminPerMinute: number;
 }
 
+/**
+ * Google Classroom as a delivery surface. Off unless a deployment has configured it: a teacher's
+ * Google authorisation is the only decryptable secret this platform stores, so no deployment grows
+ * the ability to hold one by default.
+ */
+export interface ClassroomConfig {
+  enabled: boolean;
+  clientId?: string;
+  clientSecret?: string;
+  /** Where Google sends the teacher back. Must be registered byte-for-byte in the Google project. */
+  redirectUri?: string;
+  /**
+   * Keys the stored refresh tokens are encrypted under, newest first. Absent means the feature
+   * cannot be switched on at all, which is why `enabled` is derived rather than set directly.
+   */
+  encryptionKeys: Map<string, Buffer>;
+  /**
+   * Where the learner portal is served. The coursework link posted into a Google course is built
+   * from this, so it has to be the address a learner can actually reach — not the Runtime API's.
+   */
+  learnerPortalUrl: string;
+  /** Base of the Classroom REST API; overridden only by the test suite's stub. */
+  apiBaseUrl: string;
+  /** Google's OAuth endpoints; overridden only by the test suite's stub. */
+  oauthAuthorizeUrl: string;
+  oauthTokenUrl: string;
+  oauthRevokeUrl: string;
+  timeoutMs: number;
+}
+
 export interface RuntimeConfig {
   environment: Environment;
   production: boolean;
@@ -104,6 +135,7 @@ export interface RuntimeConfig {
    *  opted in to external-embed content at all — registration refuses rather than accepting any
    *  https URL, since nothing here has been reviewed the way this platform's other content has. */
   allowedExternalEmbedOrigins: string[];
+  classroom: ClassroomConfig;
   identity: IdentityProviderConfig;
   lrs: LrsConfig;
   forwarder: ForwarderConfig;
@@ -431,6 +463,75 @@ function readLrs(production: boolean, problems: string[]): LrsConfig {
   };
 }
 
+/**
+ * Google Classroom configuration.
+ *
+ * The feature is only `enabled` when everything needed to hold a credential safely is present: the
+ * OAuth client, the redirect, and at least one encryption key. A deployment that sets the client but
+ * forgets the key is a configuration error rather than a deployment that quietly stores refresh
+ * tokens it cannot protect, so the half-configured case is refused outright instead of degrading.
+ */
+function readClassroom(production: boolean, publicIssuer: string, problems: string[]): ClassroomConfig {
+  const clientId = env("GOOGLE_CLASSROOM_CLIENT_ID");
+  const clientSecret = env("GOOGLE_CLASSROOM_CLIENT_SECRET");
+  const redirectUri = env("GOOGLE_CLASSROOM_REDIRECT_URI") ?? `${publicIssuer}/api/v1/admin/classroom/oauth/callback`;
+
+  let encryptionKeys = new Map<string, Buffer>();
+  try {
+    encryptionKeys = parseEncryptionKeys(env("GOOGLE_CLASSROOM_TOKEN_KEYS"));
+  } catch (error) {
+    problems.push(`GOOGLE_CLASSROOM_TOKEN_KEYS is invalid: ${(error as Error).message}`);
+  }
+
+  const configured = [clientId, clientSecret].filter(Boolean).length;
+  const learnerPortalUrl = normaliseOrigin(env("LEARNER_PORTAL_URL") ?? "http://localhost:3300");
+  const off: ClassroomConfig = {
+    enabled: false,
+    encryptionKeys: new Map(),
+    learnerPortalUrl,
+    apiBaseUrl: "https://classroom.googleapis.com",
+    oauthAuthorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+    oauthTokenUrl: "https://oauth2.googleapis.com/token",
+    oauthRevokeUrl: "https://oauth2.googleapis.com/revoke",
+    timeoutMs: 10000,
+  };
+  // Nothing configured: the feature is simply absent, which is the right state for every deployment
+  // that has not asked for it.
+  if (configured === 0 && encryptionKeys.size === 0) return off;
+
+  if (configured !== 2) {
+    problems.push("GOOGLE_CLASSROOM_CLIENT_ID and GOOGLE_CLASSROOM_CLIENT_SECRET must be set together");
+  }
+  if (encryptionKeys.size === 0) {
+    problems.push(
+      "GOOGLE_CLASSROOM_TOKEN_KEYS must supply at least one 32-byte key: a teacher's Google refresh token is stored recoverably and is not held unencrypted",
+    );
+  }
+  if (production && !redirectUri.startsWith("https://")) {
+    problems.push("GOOGLE_CLASSROOM_REDIRECT_URI must be an https URL in production");
+  }
+  if (production && !learnerPortalUrl.startsWith("https://")) {
+    // The coursework link goes into a course feed that learners and parents can see. An http link
+    // there would be a downgrade published under the school's name.
+    problems.push("LEARNER_PORTAL_URL must be an https origin in production when Google Classroom is configured");
+  }
+  const enabled = configured === 2 && encryptionKeys.size > 0;
+  return {
+    ...off,
+    enabled,
+    learnerPortalUrl,
+    clientId,
+    clientSecret,
+    redirectUri,
+    encryptionKeys,
+    apiBaseUrl: (env("GOOGLE_CLASSROOM_API_BASE_URL") ?? off.apiBaseUrl).replace(/\/$/, ""),
+    oauthAuthorizeUrl: env("GOOGLE_CLASSROOM_OAUTH_AUTHORIZE_URL") ?? off.oauthAuthorizeUrl,
+    oauthTokenUrl: env("GOOGLE_CLASSROOM_OAUTH_TOKEN_URL") ?? off.oauthTokenUrl,
+    oauthRevokeUrl: env("GOOGLE_CLASSROOM_OAUTH_REVOKE_URL") ?? off.oauthRevokeUrl,
+    timeoutMs: int("GOOGLE_CLASSROOM_TIMEOUT_MS", 10000, problems, 100, 120000),
+  };
+}
+
 export function loadConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig {
   const problems: string[] = [];
   const environment = readEnvironment(problems);
@@ -497,6 +598,7 @@ export function loadConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfi
     allowedConsumerOrigins,
     allowedExternalEmbedOrigins,
     identity: readIdentity(production, publicIssuer, problems),
+    classroom: readClassroom(production, publicIssuer, problems),
     lrs: readLrs(production, problems),
     forwarder: {
       enabled: bool("EVIDENCE_FORWARDER_ENABLED", true),

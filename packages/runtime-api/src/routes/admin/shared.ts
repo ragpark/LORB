@@ -60,6 +60,21 @@ const ADMIN_ERROR_STATUS: Record<string, number> = {
   DOCUMENT_CONVERSION_FAILED: 502,
   LTI_SIGNING_KEY_NOT_CONFIGURED: 503,
   EXTERNAL_EMBED_ORIGIN_NOT_ALLOWED: 403,
+  CLASSROOM_NOT_CONFIGURED: 503,
+  CLASSROOM_NOT_CONNECTED: 409,
+  CLASSROOM_REAUTHORISATION_REQUIRED: 409,
+  CLASSROOM_CREDENTIAL_UNREADABLE: 503,
+  CLASSROOM_SCOPE_NOT_GRANTED: 403,
+  CLASSROOM_NO_REFRESH_TOKEN: 409,
+  CLASSROOM_STATE_INVALID: 400,
+  CLASSROOM_COURSE_NOT_FOUND: 404,
+  CLASSROOM_COURSE_LINK_NOT_FOUND: 404,
+  CLASSROOM_COURSE_ALREADY_LINKED: 409,
+  CLASSROOM_CLASS_ALREADY_LINKED: 409,
+  CLASSROOM_ROSTER_MAP_INVALID: 400,
+  CLASSROOM_ROSTER_NOT_MAPPED: 409,
+  CLASSROOM_UPSTREAM_FAILED: 502,
+  CLASSROOM_COURSEWORK_UNGRADED: 409,
 };
 
 const ADMIN_ERROR_TITLE: Record<string, string> = {
@@ -91,6 +106,21 @@ const ADMIN_ERROR_TITLE: Record<string, string> = {
   LTI_SIGNING_KEY_NOT_CONFIGURED: "This production deployment has no persistent LTI signing key configured (LTI_PRIVATE_KEY_PATH/LTI_PRIVATE_KEY_PEM or LTI_SIGNING_KEYS), so an LTI tool cannot be registered here",
   EXTERNAL_EMBED_ORIGIN_NOT_ALLOWED: "embed_url's origin is not on this deployment's ALLOWED_EXTERNAL_EMBED_ORIGINS allow-list",
   DOCUMENT_CONVERSION_FAILED: "The document could not be converted — check that the file is a valid PowerPoint or Word file and try again",
+  CLASSROOM_NOT_CONFIGURED: "This deployment has no Google Classroom client configured (GOOGLE_CLASSROOM_CLIENT_ID/GOOGLE_CLASSROOM_CLIENT_SECRET and GOOGLE_CLASSROOM_TOKEN_KEYS), so a course cannot be reached from here",
+  CLASSROOM_NOT_CONNECTED: "Connect Google Classroom to your account before assigning work to a course",
+  CLASSROOM_REAUTHORISATION_REQUIRED: "Google has rejected the stored authorisation — connect Google Classroom again",
+  CLASSROOM_CREDENTIAL_UNREADABLE: "The stored Google authorisation cannot be read by this deployment, so it must be granted again",
+  CLASSROOM_SCOPE_NOT_GRANTED: "Google did not grant the permission this action needs — connect again and accept it",
+  CLASSROOM_NO_REFRESH_TOKEN: "Google returned no long-lived authorisation, so consent has to be granted again",
+  CLASSROOM_STATE_INVALID: "That Google sign-in could not be matched to a request from this workspace",
+  CLASSROOM_COURSE_NOT_FOUND: "That course is not one you teach in Google Classroom",
+  CLASSROOM_COURSE_LINK_NOT_FOUND: "That class is not linked to a Google Classroom course",
+  CLASSROOM_COURSE_ALREADY_LINKED: "That Google Classroom course is already linked to another class",
+  CLASSROOM_CLASS_ALREADY_LINKED: "That class is already linked to a Google Classroom course",
+  CLASSROOM_ROSTER_MAP_INVALID: "One or more roster matches name a learner who is not in this class",
+  CLASSROOM_ROSTER_NOT_MAPPED: "Match the Google Classroom roster to this class before marks can be written back",
+  CLASSROOM_UPSTREAM_FAILED: "Google Classroom could not complete that request",
+  CLASSROOM_COURSEWORK_UNGRADED: "This coursework was created without a points total, so there is nothing for a mark to be out of",
 };
 
 export function adminProblem(code: string, correlation_id: string, status = ADMIN_ERROR_STATUS[code] ?? 400) {

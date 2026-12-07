@@ -22,8 +22,39 @@ const developmentIdentities=['learner-a','learner-b'];
  * survive the remount that causes the problem.
  */
 let callbackCompleted=false;
+/**
+ * The activity a learner arrived for, from a `#/object/<id>` link.
+ *
+ * Coursework posted into a Google Classroom course carries this link, and it has to survive the
+ * identity provider's redirect — which replaces the document and discards the hash — so the target
+ * is parked in sessionStorage for the length of the sign-in and taken once. sessionStorage rather
+ * than localStorage: it is scoped to this tab and cleared with it, so a shared machine does not
+ * reopen the previous learner's activity. Single use, because after the first resolution the
+ * learner is navigating for themselves and being dragged back would be a trap.
+ */
+const courseworkTarget={
+ key:'lorb.learner.courseworkTarget',
+ /** Reads the hash, parks the id, and reports whether there is one to resolve. */
+ capture():string|undefined{
+  const match=/^#\/object\/([A-Za-z\d-]{1,64})$/.exec(location.hash);
+  if(!match?.[1])return undefined;
+  // The hash is cleared immediately so a reload does not keep forcing the learner back here.
+  history.replaceState(null,'',location.pathname+location.search);
+  try{sessionStorage.setItem(courseworkTarget.key,match[1])}catch{/* private mode: the id stays in memory for this load only */}
+  return match[1];
+ },
+ take():string|undefined{
+  try{const value=sessionStorage.getItem(courseworkTarget.key);if(value)sessionStorage.removeItem(courseworkTarget.key);return value??undefined}catch{return undefined}
+ },
+ clear(){try{sessionStorage.removeItem(courseworkTarget.key)}catch{/* nothing to clear */}},
+};
 export function App({config}: {config:Config}){const [page,setPage]=useState<Page>(tokenStore.get()?'courses':'signin');const [courses,setCourses]=useState<Course[]>([]);const [course,setCourse]=useState<Course>();const [selected,setSelected]=useState<ObjectRecord>();const [pkg,setPkg]=useState<Package>();const [launch,setLaunch]=useState<{player_url:string;signed_descriptor:string;correlation_id:string}>();const [notice,setNotice]=useState('');const [summary,setSummary]=useState<{complete:boolean;at:string;correlation:string;unsaved?:boolean}>();const [problem,setProblem]=useState<{code:string;correlation:string;recoverable:boolean}>();const [sessionEnd,setSessionEnd]=useState('');const [leak,setLeak]=useState(false);const [options,setOptions]=useState<LaunchOption[]>([]);const [chosen,setChosen]=useState<Record<string,string>>({});const frame=useRef<HTMLIFrameElement>(null);
  useEffect(()=>installTabCloseClear(),[]);useEffect(()=>{if(location.hash.startsWith('#/launch')&&!launch){setPage(tokenStore.get()?'courses':'signin');setNotice('Launch links cannot be reopened. Choose the activity from your course.')}},[]);
+ // An activity link, as posted into a Google Classroom course. Unlike a launch link this one *is*
+ // reopenable: it names an object, carries no credential and no attempt, and resolves against
+ // whoever is signed in — which is what keeps a learner's evidence on their own pseudonym.
+ useEffect(()=>{if(courseworkTarget.capture()&&!tokenStore.get())setNotice('Sign in to open this activity.')},[]);
+ const [resolving,setResolving]=useState(false);
  const load=async()=>{try{
   const fetched=await fetchCourses(config,()=>setLeak(true));
   setCourses(fetched);
@@ -31,6 +62,25 @@ export function App({config}: {config:Config}){const [page,setPage]=useState<Pag
   setCourse(current=>current?fetched.find(candidate=>candidate.repository_id===current.repository_id)??current:current);
  }catch(e){showProblem(e)}};
  useEffect(()=>{if(page==='courses'||page==='catalogue'||page==='marketplace')void load()},[page]);
+ /**
+  * Opens the activity a coursework link named, once the catalogue is in hand.
+  *
+  * Runs on the courses page only, which is where every sign-in lands, so one path serves both the
+  * already-signed-in learner and the one who had to sign in on the way. An object the learner has
+  * no course for is not an error to show them: it has been unassigned or withdrawn, and the courses
+  * they do have are the useful answer.
+  */
+ useEffect(()=>{
+  if(page!=='courses'||courses.length===0||resolving)return;
+  const objectId=courseworkTarget.take();
+  if(!objectId)return;
+  const found=courses.flatMap(candidate=>candidate.objects.map(object=>({course:candidate,object})))
+   .find(entry=>entry.object.object_id===objectId);
+  if(!found){setNotice('That activity is not in your courses. It may have been withdrawn.');return}
+  setResolving(true);
+  setCourse(found.course);
+  void detail(found.object).finally(()=>setResolving(false));
+ },[page,courses]);
  function showProblem(error:unknown,recoverable=false){const e=error instanceof ApiProblem?error:new ApiProblem('UNKNOWN_ERROR',crypto.randomUUID());setProblem({code:e.code,correlation:e.correlationId,recoverable});setPage('error')}
  // Sign-in. A configured identity provider is the only way in wherever one exists; the development
  // path below is unreachable in any other environment, and configuration refuses to build a portal
@@ -56,7 +106,7 @@ export function App({config}: {config:Config}){const [page,setPage]=useState<Pag
   if(!allowsDevelopmentSignIn(config.environment)){showProblem(new Error('No identity provider is configured for this environment.'),false);return}
   try{const response=await fetch(config.developmentLoginUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({subject:developmentIdentities[index]})});if(!response.ok)throw new Error('Sign-in failed');const body=await response.json() as {access_token:string};tokenStore.set(body.access_token);setPage('courses')}catch(e){showProblem(e,true)}
  };
- const signOut=()=>{tokenStore.clear();setCourses([]);setCourse(undefined);setPage('signin');oidc.current?.signOut()};
+ const signOut=()=>{courseworkTarget.clear();tokenStore.clear();setCourses([]);setCourse(undefined);setPage('signin');oidc.current?.signOut()};
  const adminOut=()=>{adminTokenStore.clear();adminSignInIntent.clear();setPage('signin')};
  // With a provider this navigates away and the workspace opens when the browser returns; without
  // one the session is already filled by the time the call resolves.

@@ -37,6 +37,8 @@ import { registerAdminApprovalRoutes } from "./routes/admin/approvals.js";
 import { registerAdminAuditRoutes } from "./routes/admin/audit.js";
 import { registerAdminClassRoutes } from "./routes/admin/classes.js";
 import { registerAdminMarketplaceRoutes } from "./routes/admin/marketplace.js";
+import { registerAdminClassroomRoutes } from "./routes/admin/classroom.js";
+import { adminDbPool } from "./db/pool.js";
 import { registerPublisherRoutes } from "./routes/publisher/objects.js";
 import { correlationOf, requireAdmin, requireIdempotencyKey, sendAdminError } from "./routes/admin/shared.js";
 import { checkServiceCredential, sendInternalError } from "./routes/internal/service-auth.js";
@@ -44,6 +46,8 @@ import { registerInternalQuizRoutes } from "./routes/internal/quizzes.js";
 import { registerInternalMediaRoutes } from "./routes/internal/media.js";
 import { registerInternalLaunchBatchRoutes } from "./routes/internal/launch-batch.js";
 import { registerInternalRosterRoutes } from "./routes/internal/roster.js";
+import { createClassroomClient } from "./services/classroom-client.js";
+import { createCredentialStore } from "./services/classroom-credentials.js";
 
 const hashToken = (token: string): string => createHash("sha256").update(token, "utf8").digest("hex");
 
@@ -1075,6 +1079,46 @@ export async function buildRuntime(options: RuntimeOptions = {}): Promise<BuiltR
   registerAdminAuditRoutes(app, adminCtx);
   registerAdminClassRoutes(app, adminCtx, { catalogue, store });
   registerAdminMarketplaceRoutes(app, adminCtx, { catalogue });
+
+  // Google Classroom. Registered in every deployment so the administration workspace gets a
+  // straight "not configured here" rather than a 404 it has to interpret, but every route refuses
+  // before touching anything unless the deployment supplied a client and an encryption key.
+  {
+    const classroom = runtimeConfig.classroom;
+    const classroomClient = createClassroomClient({
+      endpoints: {
+        apiBaseUrl: classroom.apiBaseUrl,
+        oauthTokenUrl: classroom.oauthTokenUrl,
+        oauthRevokeUrl: classroom.oauthRevokeUrl,
+      },
+      timeoutMs: classroom.timeoutMs,
+    });
+    registerAdminClassroomRoutes(app, {
+      admin: adminCtx,
+      enabled: classroom.enabled,
+      clientId: classroom.clientId ?? "",
+      clientSecret: classroom.clientSecret ?? "",
+      redirectUri: classroom.redirectUri ?? "",
+      oauthAuthorizeUrl: classroom.oauthAuthorizeUrl,
+      client: classroomClient,
+      // Built only where the feature is on: a store needs a key, and constructing one without a key
+      // would throw at startup in every deployment that has not asked for Google Classroom.
+      credentials: classroom.enabled
+        ? createCredentialStore({
+            pool: adminDbPool,
+            client: classroomClient,
+            encryptionKeys: classroom.encryptionKeys,
+            clientId: classroom.clientId ?? "",
+            clientSecret: classroom.clientSecret ?? "",
+          })
+        : (undefined as never),
+      catalogue,
+      store,
+      identityIssuer: verifier.issuer,
+      tenantSecret: secret,
+      learnerPortalUrl: classroom.learnerPortalUrl,
+    });
+  }
 
   return {
     app,
