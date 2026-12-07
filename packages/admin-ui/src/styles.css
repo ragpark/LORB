@@ -277,3 +277,37 @@ label.stacked {
   align-items: center;
   gap: 4px;
 }
+
+/* The smart link block: a link's state, and the one-time display of its address.
+ *
+ * The address field is readonly rather than disabled so it can still be selected, focused and read
+ * by a screen reader — a disabled input is skipped, and this is the only moment the value exists. */
+.smart-link {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lorb-space-2);
+}
+
+.smart-link p {
+  margin: 0;
+}
+
+.smart-link .muted {
+  color: var(--lorb-muted, inherit);
+}
+
+.smart-link .minted {
+  border: 1px solid var(--lorb-border, #ddd);
+  border-radius: var(--lorb-radius-sm);
+  padding: var(--lorb-space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--lorb-space-2);
+}
+
+.smart-link .minted input,
+.small > input.mono {
+  width: 100%;
+  min-width: 0;
+  font-size: 0.8rem;
+}

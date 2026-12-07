@@ -20,6 +20,16 @@ function allSourceFiles(dir = srcDir): string[] {
   });
 }
 const app = readSrc('App.tsx');
+const learningObjects = readSrc('learning-objects.tsx');
+// Scoped to the one component, because the file holds two smart-link surfaces that share phrasing:
+// a whole-file assertion is satisfied by either and so pins neither.
+function component(source: string, name: string): string {
+  const from = source.indexOf(`function ${name}`);
+  if (from === -1) throw new Error(`${name} not found — this control is measuring nothing`);
+  const to = source.indexOf('\n// ---', from);
+  return source.slice(from, to === -1 ? undefined : to);
+}
+const smartLink = component(learningObjects, 'LearningObjectSmartLink');
 const auth = readSrc('lib/auth.ts');
 const apiClient = readSrc('lib/api-client.ts');
 const redaction = readSrc('lib/redaction.ts');
@@ -202,5 +212,41 @@ describe('Administration workspace enforcement controls', () => {
   it('25 shows the Simulate action on launch policy versions, disabled, with a Deferred to Wave 2 tooltip', () => {
     expect(app).toContain('<button disabled>Simulate</button>');
     expect(app).toContain('Deferred to Wave 2');
+  });
+
+  // A smart link's address exists exactly once, in the response that created it: the store keeps
+  // only a hash, so no later read can reproduce it. That makes this surface the only custodian of an
+  // unrecoverable value, and these three pin what that obliges it to do. The failure each prevents
+  // is the same one in three forms — an address that is gone while the link it opens still works,
+  // pasted somewhere this system cannot see.
+  it('26 renders a newly minted smart link address, rather than only writing it to the clipboard', () => {
+    // A clipboard write can be refused, and the one moment it can be refused is the one moment the
+    // value cannot be fetched again. So the address is put on the page and the copy is the extra.
+    expect(smartLink).toContain('setMinted(result.url)');
+    expect(smartLink).toMatch(/readOnly\s+value=\{minted\}/);
+    expect(smartLink).toContain('This is the only time this address is shown.');
+    // Readonly, never disabled: a disabled input cannot be selected or read out.
+    expect(smartLink).not.toMatch(/disabled\s+value=\{minted\}/);
+    // The clipboard call is attempted inside its own try, so a refusal is a notice and not a failure
+    // to have created the link.
+    expect(smartLink).toMatch(/try\s*\{\s*await navigator\.clipboard\.writeText/);
+  });
+
+  it('27 describes a smart link that already exists instead of rendering its absent address', () => {
+    // The address is undefined on every read after creation. Rendering it produced an empty space
+    // that said neither that a link existed nor which one it was; the prefix is what lets an
+    // administrator match the link here against the one pasted into a course.
+    expect(smartLink).toContain('existing.token_prefix');
+    expect(smartLink).toContain('cannot be retrieved');
+    expect(learningObjects).not.toMatch(/\{link\.data\.url\}/);
+  });
+
+  it('28 confirms revoking a smart link, naming what it breaks and how often it has been used', () => {
+    const revoke = learningObjects.slice(learningObjects.indexOf('label="Revoke"'));
+    expect(revoke.slice(0, 600)).toContain('danger');
+    expect(revoke.slice(0, 600)).toMatch(/cannot be brought back/);
+    // Revoking is invisible from the other end, so the consequence has to be stated here.
+    expect(revoke.slice(0, 600)).toMatch(/already been pasted/);
+    expect(revoke.slice(0, 600)).toMatch(/opened \$\{uses === 1/);
   });
 });

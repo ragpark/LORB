@@ -870,11 +870,41 @@ function NewLearningObjectDialog({ repositories, onCreated }: { repositories: Ro
 // Smart links
 // ---------------------------------------------------------------------------
 
-type SmartLink = { smart_link_id: string; object_id: string; object_version_id?: string | null; token?: string; url?: string; token_prefix?: string; created_at: string; revoked_at: string | null };
+type SmartLink = { smart_link_id: string; object_id: string; object_version_id?: string | null; token?: string; url?: string; token_prefix?: string; created_at: string; revoked_at: string | null; redemption_count?: number };
 
+const linkDate = (iso: string) => {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? iso : at.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+/**
+ * The smart link for an object, and the one place its URL is ever visible.
+ *
+ * The store keeps only a hash of the token, so a link's URL exists exactly once: in the response
+ * that created it. That is right — it is a bearer credential, and a credential a later read can
+ * reproduce is one an attacker can read too — but it makes the surface around it carry a burden the
+ * API cannot. Three things follow, and this component exists to honour them.
+ *
+ * The URL is shown, not just copied. A clipboard write can fail silently, and the one moment it
+ * could fail is the one moment the value is unrecoverable. So it goes into a selectable field and
+ * stays there until the page is left, with the copy button as the convenience rather than the only
+ * route.
+ *
+ * A link that already exists is described rather than hidden. Its prefix, age and use count are all
+ * in the response and were previously rendered as an empty space, which told an administrator
+ * neither that a link existed nor which of several it was. The prefix is what lets them match a link
+ * in a course against the record here, and the use count is what tells them whether revoking it
+ * will interrupt anyone.
+ *
+ * And revoking is confirmed, because the link is pasted into places this system cannot see. Revoking
+ * is not undoable and not visible from the other end: a teacher's course, a newsletter, a printed
+ * worksheet keeps the dead URL. That is a consequence worth reading before causing it.
+ */
 export function LearningObjectSmartLink({ objectId }: { objectId: string }) {
   const queryClient = useQueryClient();
+  const [minted, setMinted] = useState<string>('');
   const [copied, setCopied] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const link = useQuery({
     queryKey: ['smart-link', objectId],
@@ -887,44 +917,96 @@ export function LearningObjectSmartLink({ objectId }: { objectId: string }) {
       }
     },
   });
-  const copy = async () => {
+
+  const create = async () => {
     setError('');
+    setNotice('');
     setCopied(false);
     try {
       const result = await admin<SmartLink>(`learning-objects/${objectId}/smart-link`, { method: 'POST' });
-      // The URL is returned only by the response that created the link; a later POST finds the
-      // existing link and can offer only its prefix. Copy what there is to copy.
       if (result.url) {
-        await navigator.clipboard.writeText(result.url);
-        setCopied(true);
+        setMinted(result.url);
+        // Offered, not relied on: the field below is the authoritative copy of a value that cannot
+        // be fetched again, so a refused clipboard must not read as a failure to create the link.
+        try {
+          await navigator.clipboard.writeText(result.url);
+          setCopied(true);
+        } catch {
+          setNotice('Created. Copy the address below — the clipboard was not available.');
+        }
       } else {
-        setError('This link already exists and its URL is only shown once. Revoke it and create a new one to copy a URL.');
+        setNotice('A link already exists for this object. Its address is only ever shown when it is created, so it cannot be shown again here — revoke it and create a new one if you need the address, remembering that anywhere the old one is already pasted will stop working.');
       }
       void queryClient.invalidateQueries({ queryKey: ['smart-link', objectId] });
     } catch (e) {
       setError(errorMessage(e));
     }
   };
+
   const revoke = async () => {
-    setError('');
+    setMinted('');
+    setNotice('');
     setCopied(false);
-    try {
-      await admin(`learning-objects/${objectId}/smart-link/revoke`, { method: 'POST' });
-      void queryClient.invalidateQueries({ queryKey: ['smart-link', objectId] });
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    await admin(`learning-objects/${objectId}/smart-link/revoke`, { method: 'POST' });
+    void queryClient.invalidateQueries({ queryKey: ['smart-link', objectId] });
   };
+
+  const existing = link.data;
+  const uses = existing?.redemption_count ?? 0;
+
   return (
-    <p className="mono small">
-      <button onClick={() => void copy()}>{link.data ? 'Copy smart link' : 'Create smart link'}</button>{' '}
-      {link.data && (
-        <button onClick={() => void revoke()}>Revoke</button>
+    <div className="smart-link">
+      {existing ? (
+        <>
+          <p className="small">
+            <strong>A smart link exists for this object.</strong>{' '}
+            Created {linkDate(existing.created_at)}
+            {existing.token_prefix ? <> · address begins <span className="mono">{existing.token_prefix}…</span></> : null}
+            {' '}· opened {uses === 1 ? 'once' : `${uses} times`}
+            {existing.object_version_id ? <> · pinned to one version</> : null}
+          </p>
+          <p className="small muted">
+            The full address was shown only when the link was created and cannot be retrieved. Use the
+            beginning of the address above to identify it wherever it has been pasted.
+          </p>
+        </>
+      ) : (
+        <p className="small muted">
+          No smart link for this object. A smart link opens it directly, with no sign-in, for anyone
+          who has the address — suitable for an open resource, and not for work that counts.
+        </p>
       )}
-      {link.data && <span> {link.data.url}</span>}
-      {copied && <span role="status"> Copied to clipboard.</span>}
-      {error && <span role="alert" className="error-text"> {error}</span>}
-    </p>
+
+      <p className="small">
+        <button onClick={() => void create()}>{existing ? 'Create a replacement' : 'Create smart link'}</button>{' '}
+        {existing && (
+          <ConfirmedAction
+            label="Revoke"
+            danger
+            title="Revoke this smart link?"
+            description={`The address stops working immediately and cannot be brought back. Anywhere it has already been pasted — a course, an assignment, a newsletter — keeps a link that now fails, and this system cannot see those places or warn them. This link has been opened ${uses === 1 ? 'once' : `${uses} times`}.`}
+            onConfirm={revoke}
+          />
+        )}
+      </p>
+
+      {minted && (
+        <div className="minted">
+          <p className="small"><strong>This is the only time this address is shown.</strong> Copy it before leaving this page.</p>
+          <input
+            id={`smart-link-url-${objectId}`}
+            className="mono"
+            readOnly
+            value={minted}
+            onFocus={(e) => e.currentTarget.select()}
+            aria-label="Smart link address"
+          />
+          {copied && <span role="status" className="small"> Copied to clipboard.</span>}
+        </div>
+      )}
+      {notice && <p role="status" className="small">{notice}</p>}
+      {error && <p role="alert" className="error-text small">{error}</p>}
+    </div>
   );
 }
 
@@ -1318,9 +1400,11 @@ function LaunchContextTab({ object, onSaved }: { object: Row & { versions?: Row[
  * that can still be handed out rather than merely something the evidence can be read against.
  */
 function VersionShareLink({ objectId, objectVersionId }: { objectId: string; objectVersionId: string }) {
+  const [minted, setMinted] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const share = async () => {
+    setMinted('');
     setMessage('');
     setError('');
     try {
@@ -1329,21 +1413,40 @@ function VersionShareLink({ objectId, objectVersionId }: { objectId: string; obj
         body: { object_version_id: objectVersionId },
       });
       if (result.url) {
-        await navigator.clipboard.writeText(result.url);
-        setMessage(`Copied to clipboard: ${result.url}`);
+        // Shown as well as copied, for the same reason as the object's own link: this address cannot
+        // be fetched again, so a clipboard that refuses must not lose it.
+        setMinted(result.url);
+        try {
+          await navigator.clipboard.writeText(result.url);
+          setMessage('Copied to clipboard. This is the only time the address is shown.');
+        } catch {
+          setMessage('Copy the address below — the clipboard was not available, and it is shown only once.');
+        }
       } else {
-        setMessage(`A share link for this version already exists (token starts ${String(result.token_prefix)}…). Revoke the object's links to mint a new one.`);
+        setMessage(`A share link for this version already exists (address begins ${String(result.token_prefix)}…). Its address is only ever shown when it is created; revoke the object's link to mint a new one.`);
       }
     } catch (e) {
       setError(errorMessage(e));
     }
   };
   return (
-    <p className="small">
-      <button onClick={() => void share()}>Share this version</button>
-      {message && <span role="status"> {message}</span>}
-      {error && <span role="alert" className="error-text"> {error}</span>}
-    </p>
+    <div className="small">
+      <p>
+        <button onClick={() => void share()}>Share this version</button>
+        {message && <span role="status"> {message}</span>}
+        {error && <span role="alert" className="error-text"> {error}</span>}
+      </p>
+      {minted && (
+        <input
+          id={`version-share-url-${objectVersionId}`}
+          className="mono"
+          readOnly
+          value={minted}
+          onFocus={(e) => e.currentTarget.select()}
+          aria-label="Version share link address"
+        />
+      )}
+    </div>
   );
 }
 
