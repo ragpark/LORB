@@ -43,9 +43,41 @@ In Auth0 (see [auth0-provisioning](auth0-provisioning.md) for the tenant this de
 4. Leave `OIDC_ISSUER` on the Runtime API **unchanged**. If a step in some other runbook tells you to
    point it at Google, that step is wrong; stop and re-read this part.
 
-Confirm before going further: sign a test learner in through Google and check that
-`GET /api/v1/admin/classes/:classId/results` still attributes their earlier work. If their history
-has gone, Google is being seen as a second issuer and nothing below should be configured yet.
+### The platform now refuses to get this wrong
+
+Two guards exist so this is not left to whoever reads this page.
+
+**`OIDC_ISSUER` cannot be set to Google.** Configuration refuses it in every environment, with a
+message pointing here. A deployment configured that way fails to start.
+
+**A changed issuer or tenant secret is detected and refused.** A production deployment records a
+fingerprint of the two pseudonym inputs together, in `pseudonym_derivation`, and compares it on every
+start. If either has changed, the service refuses to start and names the recorded issuer and the
+configured one. See [key-rotation](key-rotation.md#identity-issuer).
+
+So the failure mode this part exists to prevent is now a service that will not boot, rather than
+learners' records quietly forking. Neither guard recovers anything — nothing does — they just make it
+impossible to find out too late.
+
+### Confirm before going further
+
+1. **Check what the deployment recorded.** Against the Runtime API's database:
+
+   ```sql
+   select issuer, recorded_at, acknowledged_at from pseudonym_derivation;
+   ```
+
+   The `issuer` must be the deployment's own identity provider, not Google. An empty table means
+   nothing has been recorded yet; the next start records whatever is configured, so check
+   `OIDC_ISSUER` by hand first.
+
+2. **Sign a test learner in through Google** and confirm that
+   `GET /api/v1/admin/classes/:classId/results` still attributes their earlier work.
+
+3. **Confirm the service restarted cleanly.** A refusal naming two different issuers means Google is
+   being seen as a second issuer. Stop: put `OIDC_ISSUER` back and nothing is lost. Do not
+   acknowledge the change to get past it — the acknowledgement exists for a planned migration that
+   accepts losing every learner's history, which is not what this part is for.
 
 ## Part B — The Google Cloud project
 

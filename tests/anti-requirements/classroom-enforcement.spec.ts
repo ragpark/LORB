@@ -322,4 +322,59 @@ describe("Google Classroom enforced controls", () => {
       expect(guarded).toBe(handlers.length - byDesign.length);
     });
   });
+  describe("the identity issuer cannot be swapped for Google", () => {
+    it("refuses Google as the platform issuer, in every environment", () => {
+      // The Part A mistake, made impossible rather than documented: letting learners sign in with
+      // Google looks like it should mean pointing OIDC_ISSUER at Google, and that renames every
+      // learner irreversibly. Refused outside production too, because a developer who configures it
+      // this way locally carries the same shape forward.
+      for (const [environment, issuer] of [
+        ["production", "https://accounts.google.com"],
+        ["test", "https://accounts.google.com/"],
+        ["production", "https://www.googleapis.com/oauth2/v3/certs"],
+      ] as const) {
+        const problems = withEnvironment({
+          NODE_ENV: environment, LORB_ENVIRONMENT: environment,
+          OIDC_ISSUER: issuer, OIDC_AUDIENCE: "lorb-runtime",
+        }, () => {
+          try {
+            loadConfig();
+            return [] as string[];
+          } catch (error) {
+            return error instanceof ConfigurationError ? error.problems : [];
+          }
+        });
+        expect(problems.join(" ")).toMatch(/OIDC_ISSUER must not be Google/);
+        expect(problems.join(" ")).toMatch(/federated connection/);
+      }
+    });
+
+    it("still accepts an ordinary identity provider", () => {
+      const identity = withEnvironment({
+        NODE_ENV: "test", OIDC_ISSUER: "https://dev-example.us.auth0.com/", OIDC_AUDIENCE: "lorb-runtime",
+      }, () => loadConfig().identity);
+      expect(identity.issuer).toBe("https://dev-example.us.auth0.com/");
+    });
+
+    it("refuses to serve when the derivation inputs changed, before any route is registered", () => {
+      // A deployment that served even one request under changed inputs would write new pseudonyms
+      // for existing learners, so the check has to precede the routes rather than guard them.
+      const app = read("packages/runtime-api/src/app.ts");
+      const checkAt = app.indexOf("checkPseudonymDerivation(");
+      const firstRoute = app.search(/app\.(get|post|put|delete)\(/);
+      expect(checkAt).toBeGreaterThan(-1);
+      expect(checkAt).toBeLessThan(firstRoute);
+      expect(app).toMatch(/if \(outcome\.kind === "changed"\) throw new PseudonymDerivationChanged\(outcome\);/);
+    });
+
+    it("acknowledges a derivation change by fingerprint, never by a flag", () => {
+      // A boolean left set in the environment, which is where it would be left, would wave through
+      // every future change as well.
+      const service = read("packages/runtime-api/src/services/pseudonym-derivation.ts");
+      expect(service).toMatch(/options\.acknowledged === fingerprint/);
+      expect(service).not.toMatch(/acknowledged === ("true"|true)/);
+      expect(service).toMatch(/A value only acknowledges the change it names/);
+    });
+  });
+
 });

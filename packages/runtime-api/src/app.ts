@@ -39,6 +39,7 @@ import { registerAdminClassRoutes } from "./routes/admin/classes.js";
 import { registerAdminMarketplaceRoutes } from "./routes/admin/marketplace.js";
 import { registerAdminClassroomRoutes } from "./routes/admin/classroom.js";
 import { adminDbPool } from "./db/pool.js";
+import { checkPseudonymDerivation, PseudonymDerivationChanged } from "./services/pseudonym-derivation.js";
 import { registerPublisherRoutes } from "./routes/publisher/objects.js";
 import { correlationOf, requireAdmin, requireIdempotencyKey, sendAdminError } from "./routes/admin/shared.js";
 import { checkServiceCredential, sendInternalError } from "./routes/internal/service-auth.js";
@@ -143,6 +144,28 @@ export async function buildRuntime(options: RuntimeOptions = {}): Promise<BuiltR
   registerObservability(app, { metricsEnabled: runtimeConfig.metricsEnabled });
 
   const { publicIssuer, playerOrigin, playerBaseUrl, evidenceEndpoint, pseudonymSecret: secret } = runtimeConfig;
+  // Before anything is served, confirm this deployment's learner pseudonyms are still derived from
+  // the inputs its existing evidence was derived from. A changed issuer or tenant secret renames
+  // every learner irreversibly, and until now nothing noticed; see 019_pseudonym_derivation.sql.
+  //
+  // Only where there is a database and the deployment is a real one. A test or a local run has no
+  // evidence to detach, and making the suites record a fingerprint would mean every test with its
+  // own secret tripped over the previous test's.
+  if (runtimeConfig.production && runtimeConfig.databaseUrl) {
+    const outcome = await checkPseudonymDerivation({
+      pool: adminDbPool(),
+      secret: runtimeConfig.pseudonymSecret,
+      issuer: runtimeConfig.identity.issuer,
+      ...(process.env.PSEUDONYM_DERIVATION_ACKNOWLEDGED
+        ? { acknowledged: process.env.PSEUDONYM_DERIVATION_ACKNOWLEDGED }
+        : {}),
+    });
+    // Refusing to start is the point. A deployment that served requests under changed inputs would
+    // write new pseudonyms for existing learners, and every request served before someone noticed
+    // adds evidence under an actor nobody can resolve.
+    if (outcome.kind === "changed") throw new PseudonymDerivationChanged(outcome);
+  }
+
   const consumerOrigins = new Set(runtimeConfig.allowedConsumerOrigins);
   const browserOrigins = new Set([...consumerOrigins, playerOrigin]);
 

@@ -402,6 +402,18 @@ function readIdentity(production: boolean, publicIssuer: string, problems: strin
   if (production && !issuer.startsWith("https://")) {
     problems.push("OIDC_ISSUER must be an https URL in production");
   }
+  // A consumer identity provider cannot be this platform's issuer, and Google is the one that gets
+  // tried: letting teachers and learners sign in with Google looks like it should mean pointing
+  // OIDC_ISSUER at Google. It does not. The issuer is an input to every learner pseudonym, so
+  // changing it renames every learner and detaches every record already written, irreversibly.
+  // Google belongs inside the existing issuer as a federated connection; see
+  // docs/runbooks/google-classroom.md. Refused in every environment, because a developer who
+  // configures it this way locally will carry the same shape into production.
+  if (/^https:\/\/(accounts\.google\.com|www\.googleapis\.com)/.test(issuer) || /\.auth\.google\.com/.test(issuer)) {
+    problems.push(
+      "OIDC_ISSUER must not be Google: the issuer is an input to every learner pseudonym, so this would rename every learner. Add Google as a federated connection inside this deployment's existing identity provider instead (docs/runbooks/google-classroom.md)",
+    );
+  }
   // The issuer is compared byte for byte against the token's `iss` claim, so it is never normalised
   // here: providers differ on the trailing slash and guessing would reject valid tokens.
   const jwksUrl = env("OIDC_JWKS_URL") ?? env("IES_JWKS_URL") ?? defaultJwksUrl(issuer);

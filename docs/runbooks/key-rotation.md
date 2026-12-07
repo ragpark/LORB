@@ -1,12 +1,19 @@
 # Key and secret rotation
 
-Three pieces of key material, with three very different rotation stories. Read the right section.
+Five pieces of configuration, with very different rotation stories. Read the right section.
 
 | Material | Rotatable? | Blast radius of getting it wrong |
 | --- | --- | --- |
 | Descriptor signing key | Yes, with an overlap window | Every launch in flight fails to verify |
 | Internal service token | Yes, with a brief dual-accept window | Assignments stop; no learner is affected |
+| [Google Classroom token keys](google-classroom.md#rotating-the-token-encryption-key) | Yes, with an overlap window | Teachers reconnect Google; no learner is affected |
 | Pseudonym tenant secret | Effectively no | Every historical evidence record stops resolving to its learner |
+| **Identity issuer** (`OIDC_ISSUER`) | **Effectively no** | **The same: every historical evidence record stops resolving to its learner** |
+
+The last row is the one that surprises people. `OIDC_ISSUER` does not look like key material — it is a
+URL, it sits among forty-odd ordinary variables on the service, and it is changed as a matter of
+course when a surface is moved onto an identity provider. It is nonetheless the second input to the
+pseudonym HMAC, and changing it costs exactly what changing the secret costs.
 
 ---
 
@@ -109,6 +116,73 @@ If the secret is genuinely compromised, this is a data-protection incident befor
 engineering task. Involve whoever owns learner data, and plan the change as a migration with a
 defined cut-over, not as a variable update. If you do proceed, keep the old secret: it is the only
 way to interpret historical evidence.
+
+---
+
+## Identity issuer
+
+**Do not change this to point at a different provider.**
+
+`OIDC_ISSUER` is compared byte for byte against the `iss` claim on every token, which is what it
+looks like it is for. It is also the second argument to `computePseudonym`, which derives the actor
+on every attempt and every xAPI statement from `issuer|subject|purpose` under the tenant secret.
+
+So changing it costs what changing the tenant secret costs, and for the same reason: every learner's
+future pseudonym differs from their past one, everything already recorded belongs to an actor who no
+longer corresponds to anybody, and the mapping was deliberately never stored, so there is nothing to
+reverse it with. Read [the tenant secret section](#pseudonym-tenant-secret); all of it applies here.
+
+Two things make this easier to get wrong than the secret:
+
+- Nobody thinks of a URL as key material. The variable sits beside `OIDC_AUDIENCE` and
+  `OIDC_ROLE_CLAIM`, which are ordinary settings, and nothing in the name distinguishes it.
+- **It is the obvious-looking way to let people sign in with another provider.** "Teachers want to
+  use their Google accounts" reads like "point the issuer at Google". It is not; it is the one change
+  that cannot be undone.
+
+### What to do instead
+
+To let people sign in through another provider without renaming anybody, add that provider as a
+**federated connection inside the issuer this deployment already uses**. The identity provider keeps
+issuing its own `iss` and its own stable `sub`, so the issuer string LORB sees never changes and a
+learner who signs in through the new provider derives the pseudonym they always had. For Google
+specifically, see [google-classroom.md](google-classroom.md), Part A.
+
+### What the platform does about it
+
+Since `019_pseudonym_derivation.sql`, a production deployment records a fingerprint of the issuer and
+the tenant secret together, in `pseudonym_derivation`. On every start it compares the configuration
+against that row, and **refuses to start** when they differ, naming the recorded issuer and the
+configured one.
+
+That turns a silent, irreversible fork into a service that will not boot. It is not a safety net —
+nothing recovers the old pseudonyms — it is a way of finding out before learners' evidence is written
+under actors nobody can resolve.
+
+To see what a deployment recorded:
+
+```sql
+select issuer, recorded_at, acknowledged_at, acknowledged_from_issuer from pseudonym_derivation;
+```
+
+An empty table means nothing has been recorded yet, which is the normal state for a deployment that
+has not run since the migration; the next start records it.
+
+### If the change is genuinely intended
+
+This is a data-protection matter before it is an engineering task: involve whoever owns learner data,
+and plan it as a migration with a defined cut-over. Keep the old issuer **and** the old secret — the
+pair is the only way to interpret historical evidence.
+
+When you do proceed, the refusal message carries the fingerprint to set:
+
+```
+PSEUDONYM_DERIVATION_ACKNOWLEDGED=<the fingerprint from the message>
+```
+
+It is a fingerprint rather than a flag deliberately. A `true` left behind in the environment — and it
+would be left behind — would wave through every future change as well. A value only acknowledges the
+one change it names, and the acceptance is recorded in the table with the issuer it came from.
 
 ---
 
