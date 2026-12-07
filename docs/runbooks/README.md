@@ -13,6 +13,7 @@ somebody who did not write the code, so they name exact commands and exact expec
 | [incident-response.md](incident-response.md) | Launches failing, evidence not arriving, a replica unhealthy. |
 | [observability.md](observability.md) | Working out what is happening: metrics, logs, correlation. |
 | [packaged-module-lifecycle.md](packaged-module-lifecycle.md) | Changing, versioning or withdrawing a packaged learning object; a launch that will not start. |
+| [google-classroom.md](google-classroom.md) | Setting up Google Classroom delivery, and the identity decision it depends on. |
 
 ## The five things to know before touching production
 

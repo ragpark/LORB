@@ -13,6 +13,7 @@ import {adminSignInAgain} from './admin-auth.js';
 import {ApiProblem} from './api.js';
 import type {Config} from './config.js';
 import {adminTokenStore} from './security.js';
+import {ClassroomPanel} from './classroom.js';
 
 export interface ClassSummary{class_id:string;name:string;year_group?:string;subject?:string;learner_count:number}
 export interface ClassLearner{learner_ref:string;display_name:string}
@@ -72,7 +73,7 @@ const adminErrorCopy:Record<string,string>={
 export const adminErrorMessage=(code:string)=>adminErrorCopy[code]??`We could not complete that request (${code}).`;
 
 type View='assign'|'classes'|'marketplace';
-type ClassTab='roster'|'results'|'topics';
+type ClassTab='roster'|'results'|'topics'|'classroom';
 
 export function AdminWorkspace({config,onSignOut,onSignInAgain}:{config:Config;onSignOut:()=>void;
  /** Re-authenticates the teacher after the administration session expires. Defaults to the shared path: renewal where the provider allows it, a fresh sign-in otherwise. */
@@ -446,6 +447,7 @@ export function AdminWorkspace({config,onSignOut,onSignInAgain}:{config:Config;o
         <button role="tab" aria-selected={classTab==='roster'} onClick={()=>setClassTab('roster')}>Roster</button>
         <button role="tab" aria-selected={classTab==='results'} onClick={()=>setClassTab('results')}>Results</button>
         <button role="tab" aria-selected={classTab==='topics'} onClick={()=>setClassTab('topics')}>Recently taught</button>
+        <button role="tab" aria-selected={classTab==='classroom'} onClick={()=>setClassTab('classroom')}>Google Classroom</button>
        </div>
 
        {classTab==='roster'&&<div className="teacher-tab-panel">
@@ -484,6 +486,8 @@ export function AdminWorkspace({config,onSignOut,onSignInAgain}:{config:Config;o
         </div>)}
         {results===undefined&&<p className="empty">Press &ldquo;Refresh results&rdquo; to load them.</p>}
        </div>}
+
+       {classTab==='classroom'&&<ClassroomPanel config={config} classId={selected.class_id} learners={selected.learners} objects={objects}/>}
 
        {classTab==='topics'&&<div className="teacher-tab-panel">
         <ul className="topic-list">
